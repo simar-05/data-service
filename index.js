@@ -5,8 +5,6 @@ const PORT = 3001;
 
 app.use(express.json())
 
-
- //User story 1
  //Calculate days remaining until a due date
  app.post('/daysRemaining', (req, res) => {
     const { initial_date, target_date } = req.body;
@@ -51,7 +49,7 @@ app.use(express.json())
     });
 });
 
-//User story 2
+//Convert single word string into relative date.
 app.post('/dateStringSingle', (req, res) => {
     //converts "today", "tomorrow", "yesterday"
     const {dateString} = req.body;
@@ -64,6 +62,7 @@ app.post('/dateStringSingle', (req, res) => {
     }
 
     let date_returned = new Date()
+
     //Check which string is sent
     if (dateString === "today"){
         date_returned = date_returned.toISOString().substring(0,10)
@@ -93,7 +92,7 @@ app.post('/dateStringSingle', (req, res) => {
 
 })
 
-//User story 3
+//Convert Multi-word string into relative date
 app.post('/dateStringMulti', (req, res) => {
     //Takes multiple strings to return date
     //Ex: direction: "next", unit: "week", number: 3 would return date
@@ -108,21 +107,20 @@ app.post('/dateStringMulti', (req, res) => {
     let direction_list = ["next", "previous"]
     let date_returned = new Date()
 
-    //Check if number is int
+    //Validate direction, unit, and number.
+
     if (!Number.isInteger(number)) {
         return res.status(400).json({
             error: "number must be an integer"
         })
     }
 
-    //Check if unit is valid
     if (!unit_list.includes(unit)) {
         return res.status(400).json({
             error: "unit must be day, week, month, or year"
         })
     }
 
-    //Check if direction is valid
     if (!direction_list.includes(direction)) {
         return res.status(400).json({
             error: "direction must be next or previous"
