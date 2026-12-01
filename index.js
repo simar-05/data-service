@@ -1,169 +1,158 @@
-const express = require('express')
+const express = require('express');
 
-const app = express()
+const app = express();
 const PORT = 3001;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const VALID_UNITS = ['day', 'week', 'month', 'year'];
+const VALID_DIRECTIONS = ['next', 'previous'];
+const SINGLE_DATE_OFFSETS = {
+    today: 0,
+    tomorrow: 1,
+    yesterday: -1,
+};
 
-app.use(express.json())
+app.use(express.json());
 
- //Calculate days remaining until a due date
- app.post('/daysRemaining', (req, res) => {
-    const { initial_date, target_date } = req.body;
+// Format a Date instance as a YYYY-MM-DD string
+function toIsoDateString(date) {
+    return date.toISOString().substring(0, 10);
+}
 
-    // Check that both dates use YYYY-MM-DD format
-    function parseDate(value) {
-        if (typeof value !== "string" ||
-            !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-            return null;
-        }
-
-        const [year, month, day] = value.split("-").map(Number);
-        const date = new Date(Date.UTC(year, month - 1, day));
-
-        // Reject invalid dates such as February 30
-        if (date.getUTCFullYear() !== year ||
-            date.getUTCMonth() !== month - 1 ||
-            date.getUTCDate() !== day) {
-            return null;
-        }
-
-        return date;
+// Parse a YYYY-MM-DD string in UTC and reject invalid calendar dates (e.g., Feb 30)
+function parseUtcDate(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return null;
     }
 
-    const startDate = parseDate(initial_date);
-    const dueDate = parseDate(target_date);
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+
+    if (
+        date.getUTCFullYear() !== year ||
+        date.getUTCMonth() !== month - 1 ||
+        date.getUTCDate() !== day
+    ) {
+        return null;
+    }
+
+    return date;
+}
+
+function addDays(date, days) {
+    const updated = new Date(date);
+    updated.setDate(updated.getDate() + days);
+    return updated;
+}
+
+function addMonths(date, months) {
+    const updated = new Date(date);
+    const originalDay = updated.getDate();
+
+    // Clamp to the last day of the target month so shorter months don't overflow
+    updated.setDate(1);
+    updated.setMonth(updated.getMonth() + months);
+
+    const lastDay = new Date(
+        updated.getFullYear(),
+        updated.getMonth() + 1,
+        0
+    ).getDate();
+
+    updated.setDate(Math.min(originalDay, lastDay));
+    return updated;
+}
+
+function addYears(date, years) {
+    const updated = new Date(date);
+    const originalMonth = updated.getMonth();
+
+    updated.setFullYear(updated.getFullYear() + years);
+
+    // Roll back from March 1 to Feb 28 when shifting Feb 29 into a non-leap year
+    if (updated.getMonth() !== originalMonth) {
+        updated.setDate(0);
+    }
+
+    return updated;
+}
+
+function calculateRelativeDate(direction, unit, number, baseDate = new Date()) {
+    const amount = direction === 'previous' ? -number : number;
+
+    if (unit === 'day') {
+        return addDays(baseDate, amount);
+    }
+    if (unit === 'week') {
+        return addDays(baseDate, amount * 7);
+    }
+    if (unit === 'month') {
+        return addMonths(baseDate, amount);
+    }
+    return addYears(baseDate, amount);
+}
+
+// Calculate whole calendar days between initial_date and target_date
+app.post('/daysRemaining', (req, res) => {
+    const { initial_date, target_date } = req.body;
+    const startDate = parseUtcDate(initial_date);
+    const dueDate = parseUtcDate(target_date);
 
     if (!startDate || !dueDate) {
         return res.status(400).json({
-            error: "Both dates must be valid YYYY-MM-DD dates"
+            error: 'Both dates must be valid YYYY-MM-DD dates',
         });
     }
 
-    // Calculate the difference in whole calendar days
-    const millisecondsPerDay = 24 * 60 * 60 * 1000;
-    const days_remaining = Math.round(
-        (dueDate - startDate) / millisecondsPerDay
-    );
-
-    return res.status(200).json({
-        days_remaining
-    });
+    const daysRemaining = Math.round((dueDate - startDate) / MS_PER_DAY);
+    return res.status(200).json({ days_remaining: daysRemaining });
 });
 
-//Convert single word string into relative date.
+// Convert "today", "tomorrow", or "yesterday" into a YYYY-MM-DD date
 app.post('/dateStringSingle', (req, res) => {
-    //converts "today", "tomorrow", "yesterday"
-    const {dateString} = req.body;
+    const { dateString } = req.body;
 
-    //Check if dateString is string
-    if (typeof dateString != "string") {
+    if (typeof dateString !== 'string') {
         return res.status(400).json({
-            error: "dateString must be a string"
-        })
+            error: 'dateString must be a string',
+        });
     }
 
-    let date_returned = new Date()
-
-    //Check which string is sent
-    if (dateString === "today"){
-        date_returned = date_returned.toISOString().substring(0,10)
-
-        return res.status(200).json({
-            date_returned
-        })
-    } else if (dateString === "tomorrow"){
-        date_returned.setDate(date_returned.getDate() + 1)
-
-        date_returned = date_returned.toISOString().substring(0,10)
-        return res.status(200).json({
-            date_returned
-        })
-    } else if (dateString === "yesterday"){
-        date_returned.setDate(date_returned.getDate() - 1)
-
-        date_returned = date_returned.toISOString().substring(0,10)
-        return res.status(200).json({
-            date_returned
-        })        
-    } else {
+    if (!Object.prototype.hasOwnProperty.call(SINGLE_DATE_OFFSETS, dateString)) {
         return res.status(400).json({
-            error: "dateString invalid. Must be 'tomorrow', 'today', or 'yesterday'"
-        })
+            error: "dateString invalid. Must be 'tomorrow', 'today', or 'yesterday'",
+        });
     }
 
-})
+    const targetDate = addDays(new Date(), SINGLE_DATE_OFFSETS[dateString]);
+    return res.status(200).json({ date_returned: toIsoDateString(targetDate) });
+});
 
-//Convert Multi-word string into relative date
+// Calculate a relative date from direction ("next"/"previous"), unit, and integer number
 app.post('/dateStringMulti', (req, res) => {
-    //Takes multiple strings to return date
-    //Ex: direction: "next", unit: "week", number: 3 would return date
-    //3 weeks from today.
-
-    //direction must be: "next" or "previous"
-    //unit must be: "day", "week", "month", "year"
-    //number must be an int
-
-    const {direction, unit, number} = req.body;
-    let unit_list = ["day", "week", "month", "year"]
-    let direction_list = ["next", "previous"]
-    let date_returned = new Date()
-
-    //Validate direction, unit, and number.
+    const { direction, unit, number } = req.body;
 
     if (!Number.isInteger(number)) {
         return res.status(400).json({
-            error: "number must be an integer"
-        })
+            error: 'number must be an integer',
+        });
     }
 
-    if (!unit_list.includes(unit)) {
+    if (!VALID_UNITS.includes(unit)) {
         return res.status(400).json({
-            error: "unit must be day, week, month, or year"
-        })
+            error: 'unit must be day, week, month, or year',
+        });
     }
 
-    if (!direction_list.includes(direction)) {
+    if (!VALID_DIRECTIONS.includes(direction)) {
         return res.status(400).json({
-            error: "direction must be next or previous"
-        })
+            error: 'direction must be next or previous',
+        });
     }
 
-    // Calculate using actual calendar days, months, and years
-    const amount = direction === "previous" ? -number : number;
-
-    if (unit === "day") {
-        date_returned.setDate(date_returned.getDate() + amount);
-    } else if (unit === "week") {
-        date_returned.setDate(date_returned.getDate() + amount * 7);
-    } else if (unit === "month") {
-        const originalDay = date_returned.getDate();
-
-        date_returned.setDate(1);
-        date_returned.setMonth(date_returned.getMonth() + amount);
-
-        const lastDay = new Date(
-            date_returned.getFullYear(),
-            date_returned.getMonth() + 1,
-            0
-        ).getDate();
-
-        date_returned.setDate(Math.min(originalDay, lastDay));
-    } else if (unit === "year") {
-        const originalMonth = date_returned.getMonth();
-
-        date_returned.setFullYear(date_returned.getFullYear() + amount);
-
-        // Handle February 29 in non-leap years
-        if (date_returned.getMonth() !== originalMonth) {
-            date_returned.setDate(0);
-        }
-    }
-
-    date_returned = date_returned.toISOString().substring(0,10)
-    return res.status(200).json({
-        date_returned
-    })
-})
+    const targetDate = calculateRelativeDate(direction, unit, number);
+    return res.status(200).json({ date_returned: toIsoDateString(targetDate) });
+});
 
 app.listen(PORT, () => {
-    console.log(`Microservice listening on http://localhost:${PORT}...`)
+    console.log(`Microservice listening on http://localhost:${PORT}...`);
 });
